@@ -562,7 +562,11 @@
           var parsed = new URL(origin);
           if (parsed.protocol !== "https:") return false;
           var host = (parsed.hostname || "").toLowerCase();
-          return host === "script.google.com" || host.slice(-22) === ".googleusercontent.com";
+          return (
+            host === "script.google.com" ||
+            host === "script.googleusercontent.com" ||
+            host.indexOf(".googleusercontent.com", Math.max(0, host.length - 22)) !== -1
+          );
         } catch (err) {
           return false;
         }
@@ -915,7 +919,8 @@
         if (data.type === "PETIR_CAM_PING") {
           replyToGas({
             type: "PETIR_CAM_PONG",
-            supported: true
+            supported: true,
+            bridgeVersion: "v2"
           }, event.source);
           return;
         }
