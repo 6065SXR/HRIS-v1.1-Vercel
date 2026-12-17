@@ -554,6 +554,9 @@
       var camAttemptSeq = 0;
       var camTimeoutTimer = null;
       var isFrontCamera = true;
+      var camErrorTitle = camErrorBox ? camErrorBox.querySelector(".petir-cam-error-title") : null;
+      var hostReadyTimer = null;
+      var hostReadyAttempts = 0;
 
       // Validasi asal pesan dari rantai nested iframe aplikasi GAS maupun domain resmi Google
       function isFromAppIframe(sourceWin) {
@@ -596,13 +599,68 @@
       }
 
       function replyToGas(messageObj, explicitSource) {
-        var target = explicitSource || activeTargetSource;
-        if (!target || typeof target.postMessage !== "function") return;
-        try {
-          target.postMessage(messageObj, "*");
-        } catch (err) {
-          // Abaikan jika iframe sudah berganti/dimuat ulang
+        var sentTarget = explicitSource || activeTargetSource;
+        if (sentTarget && typeof sentTarget.postMessage === "function") {
+          try {
+            sentTarget.postMessage(messageObj, "*");
+          } catch (err) {
+            // Abaikan jika iframe sudah berganti/dimuat ulang
+          }
         }
+        // Broadcast rekursif ke rantai nested iframe GAS (script.google.com -> sandboxFrame -> userHtmlFrame)
+        if (iframeEl && iframeEl.contentWindow) {
+          postMessageDeep(iframeEl.contentWindow, messageObj, 0);
+        }
+      }
+
+      function postMessageDeep(win, messageObj, depth) {
+        if (!win || depth > 4) return;
+        try {
+          win.postMessage(messageObj, "*");
+        } catch (err) {}
+        try {
+          var len = win.frames ? win.frames.length : 0;
+          for (var i = 0; i < len; i++) {
+            postMessageDeep(win.frames[i], messageObj, depth + 1);
+          }
+        } catch (err2) {}
+      }
+
+      function stopHostReadyPing() {
+        if (hostReadyTimer) {
+          clearInterval(hostReadyTimer);
+          hostReadyTimer = null;
+        }
+      }
+
+      function sendHostReadyBeacon() {
+        if (!iframeEl || !iframeEl.contentWindow) return;
+        postMessageDeep(iframeEl.contentWindow, {
+          type: "PETIR_CAM_HOST_READY",
+          supported: true,
+          bridgeVersion: "v4"
+        }, 0);
+      }
+
+      // Dorong sinyal siap dari Vercel -> GAS agar tidak hanya bergantung pada PING satu arah
+      function startHostReadyPing() {
+        stopHostReadyPing();
+        hostReadyAttempts = 0;
+        sendHostReadyBeacon();
+        hostReadyTimer = setInterval(function () {
+          hostReadyAttempts++;
+          if (hostReadyAttempts >= 12) {
+            stopHostReadyPing();
+            return;
+          }
+          sendHostReadyBeacon();
+        }, 1500);
+      }
+
+      if (iframeEl) {
+        iframeEl.addEventListener("load", function () {
+          startHostReadyPing();
+        });
       }
 
       function stopActiveStream() {
@@ -670,6 +728,10 @@
         var attemptId = ++camAttemptSeq;
         isFrontCamera = true;
 
+        if (camErrorTitle) {
+          camErrorTitle.textContent = "Live Cam Belum Aktif";
+          camErrorTitle.style.color = "#5eead4";
+        }
         if (camErrorBox) camErrorBox.classList.remove("is-visible");
         if (camHud) {
           camHud.style.display = "flex";
@@ -866,6 +928,26 @@
         var reqId = activeRequestId;
         var src = activeTargetSource;
 
+        // Jika dibuka dari mode uji langsung (?camtest=1), tampilkan konfirmasi sukses tanpa menutup
+        if (!src && reqId === "camtest") {
+          stopActiveStream();
+          if (camHud) {
+            camHud.style.display = "none";
+            camHud.classList.remove("is-ready");
+          }
+          if (camStatusPill) camStatusPill.style.display = "none";
+          if (camCaptureBtn) camCaptureBtn.disabled = true;
+          if (camErrorTitle) {
+            camErrorTitle.textContent = "Test Live Cam Berhasil ✓";
+            camErrorTitle.style.color = "#4ade80";
+          }
+          if (camErrorDesc) {
+            camErrorDesc.textContent = "Kamera depan aktif normal di Vercel v4 (" + targetW + "x" + targetH + "). Tutup tab ini lalu buka ulang aplikasi utama.";
+          }
+          if (camErrorBox) camErrorBox.classList.add("is-visible");
+          return;
+        }
+
         stopActiveStream();
         if (camOverlay) camOverlay.classList.remove("is-open");
         activeRequestId = null;
@@ -950,17 +1032,24 @@
           return;
         }
 
+        if (data.type === "PETIR_CAM_ACK") {
+          stopHostReadyPing();
+          return;
+        }
+
         if (data.type === "PETIR_CAM_PING") {
+          stopHostReadyPing();
           replyToGas({
             type: "PETIR_CAM_PONG",
             supported: true,
-            bridgeVersion: "v3",
+            bridgeVersion: "v4",
             debugOrigin: event.origin || "empty"
           }, event.source);
           return;
         }
 
         if (data.type === "PETIR_CAM_OPEN") {
+          stopHostReadyPing();
           activeTargetSource = event.source;
           activeRequestId = data.requestId || ("cam_" + Date.now());
           if (camOverlay) camOverlay.classList.add("is-open");
@@ -974,6 +1063,23 @@
           }
         }
       }, false);
+
+      // Mode uji cepat 5 detik: buka https://petir-iota.vercel.app/?camtest=1
+      function checkCamTestMode() {
+        try {
+          var qs = window.location.search || "";
+          if (qs.indexOf("camtest=1") !== -1) {
+            hidePreloader();
+            activeTargetSource = null;
+            activeRequestId = "camtest";
+            if (camOverlay) camOverlay.classList.add("is-open");
+            startTopLevelCamera();
+          }
+        } catch (err) {}
+      }
+
+      startHostReadyPing();
+      checkCamTestMode();
     })();
   </script>
 </body>
