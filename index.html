@@ -139,6 +139,7 @@
       background: rgba(11, 15, 25, 0.82);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
+      box-sizing: border-box;
     }
 
     .petir-cam-overlay.is-open {
@@ -218,6 +219,7 @@
       align-items: center;
       justify-content: center;
       margin-bottom: 12px;
+      box-sizing: border-box;
     }
 
     .petir-cam-video {
@@ -422,46 +424,42 @@
     <div class="petir-cam-card">
       <div class="petir-cam-header">
         <div>
-      // Validasi asal pesan dari rantai iframe aplikasi GAS maupun domain resmi Google
-      function isFromAppIframe(sourceWin) {
-        if (!sourceWin || !iframeEl || !iframeEl.contentWindow) return false;
-        var cur = sourceWin;
-        try {
-          for (var depth = 0; depth < 6; depth++) {
-            if (cur === iframeEl.contentWindow) return true;
-            if (!cur.parent || cur.parent === cur || cur.parent === window) break;
-            cur = cur.parent;
-          }
-        } catch (err) {
-          return false;
-        }
-        return false;
-      }
+          <h3 id="petirCamTitle" class="petir-cam-title">Live Selfie Absensi</h3>
+          <p class="petir-cam-sub">Posisikan wajah di dalam bingkai oval lalu tekan Ambil Foto</p>
+        </div>
+        <button id="petirCamCloseBtn" type="button" class="petir-cam-close-btn" aria-label="Tutup Kamera">✕</button>
+      </div>
 
-      function isAllowedGasOrigin(origin) {
-        if (!origin || origin === "null") return false;
-        try {
-          var parsed = new URL(origin);
-          if (parsed.protocol !== "https:") return false;
-          var host = (parsed.hostname || "").toLowerCase();
-          return (
-            host === "script.google.com" ||
-            host === "script.googleusercontent.com" ||
-            host.indexOf(".googleusercontent.com", Math.max(0, host.length - 22)) !== -1 ||
-            host.indexOf(".usercontent.goog", Math.max(0, host.length - 17)) !== -1
-          );
-        } catch (err) {
-          return false;
-        }
-      }
+      <div class="petir-cam-stage">
+        <video id="petirCamVideo" class="petir-cam-video" autoplay playsinline webkit-playsinline muted></video>
+        <div id="petirCamHud" class="petir-cam-hud">
+          <div class="petir-cam-scanline"></div>
+        </div>
+        <div id="petirCamStatusPill" class="petir-cam-pill">Menyiapkan kamera depan...</div>
 
-      function isAllowedBridgeSender(event) {
-        if (!event) return false;
-        if (isFromAppIframe(event.source)) return true;
-        if (isAllowedGasOrigin(event.origin)) return true;
-        return false;
-      }
+        <div id="petirCamErrorBox" class="petir-cam-error-box" role="alert">
+          <div style="font-size: 36px;">📷</div>
+          <div class="petir-cam-error-title">Live Cam Belum Aktif</div>
+          <p id="petirCamErrorDesc" class="petir-cam-error-desc">Pastikan izin kamera aktif di browser Anda.</p>
+          <button id="petirCamRetryBtn" type="button" class="petir-cam-retry-btn">Coba Lagi</button>
+        </div>
+      </div>
 
+      <canvas id="petirCamCanvas" style="display: none;"></canvas>
+
+      <div class="petir-cam-actions">
+        <button id="petirCamCaptureBtn" type="button" class="petir-cam-btn-capture" disabled>📸 Ambil Foto</button>
+        <button id="petirCamCancelBtn" type="button" class="petir-cam-btn-cancel">Batal</button>
+      </div>
+
+      <div class="petir-cam-fallback-link">
+        <button id="petirCamNativeFallbackBtn" type="button">Kamera live bermasalah? Gunakan Kamera Bawaan HP</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
       /* ----------------------------------------------------------------------
          1. PRELOADER & WATCHDOG IFRAME GOOGLE APPS SCRIPT
          ---------------------------------------------------------------------- */
@@ -508,7 +506,9 @@
         if (fallbackBoxEl) {
           fallbackBoxEl.className = "fallback-box";
         }
-        preloaderEl.className = "preloader";
+        if (preloaderEl) {
+          preloaderEl.className = "preloader";
+        }
 
         timeoutId = setTimeout(function () {
           showFallback();
@@ -533,7 +533,7 @@
       startWatchdog();
 
       /* ----------------------------------------------------------------------
-         2. LIVE CAM BRIDGE TOP-LEVEL (POSTMESSAGE GAS <-> VERCEL)
+         2. LIVE CAM BRIDGE TOP-LEVEL (POSTMESSAGE GAS <-> VERCEL v3)
          ---------------------------------------------------------------------- */
       var camOverlay = document.getElementById("petirCamOverlay");
       var camVideo = document.getElementById("petirCamVideo");
@@ -555,9 +555,24 @@
       var camTimeoutTimer = null;
       var isFrontCamera = true;
 
-      // Validasi asal pesan hanya dari domain resmi Google Apps Script
+      // Validasi asal pesan dari rantai nested iframe aplikasi GAS maupun domain resmi Google
+      function isFromAppIframe(sourceWin) {
+        if (!sourceWin || !iframeEl || !iframeEl.contentWindow) return false;
+        var cur = sourceWin;
+        try {
+          for (var depth = 0; depth < 6; depth++) {
+            if (cur === iframeEl.contentWindow) return true;
+            if (!cur.parent || cur.parent === cur || cur.parent === window) break;
+            cur = cur.parent;
+          }
+        } catch (err) {
+          return false;
+        }
+        return false;
+      }
+
       function isAllowedGasOrigin(origin) {
-        if (!origin) return false;
+        if (!origin || origin === "null") return false;
         try {
           var parsed = new URL(origin);
           if (parsed.protocol !== "https:") return false;
@@ -565,11 +580,19 @@
           return (
             host === "script.google.com" ||
             host === "script.googleusercontent.com" ||
-            host.indexOf(".googleusercontent.com", Math.max(0, host.length - 22)) !== -1
+            host.slice(-22) === ".googleusercontent.com" ||
+            host.slice(-17) === ".usercontent.goog"
           );
         } catch (err) {
           return false;
         }
+      }
+
+      function isAllowedBridgeSender(event) {
+        if (!event) return false;
+        if (isFromAppIframe(event.source)) return true;
+        if (isAllowedGasOrigin(event.origin)) return true;
+        return false;
       }
 
       function replyToGas(messageObj, explicitSource) {
@@ -910,7 +933,7 @@
         stopActiveStream();
       });
 
-      // Listener pesan dari Google Apps Script di dalam iframe
+      // Listener pesan dari Google Apps Script di dalam nested iframe
       window.addEventListener("message", function (event) {
         var data = event.data;
         if (!data || typeof data !== "object" || !data.type) return;
