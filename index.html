@@ -422,44 +422,44 @@
     <div class="petir-cam-card">
       <div class="petir-cam-header">
         <div>
-          <h3 id="petirCamTitle" class="petir-cam-title">Live Selfie Absensi</h3>
-          <p class="petir-cam-sub">Posisikan wajah di dalam bingkai oval lalu tekan Ambil Foto</p>
-        </div>
-        <button type="button" id="petirCamCloseBtn" class="petir-cam-close-btn" aria-label="Tutup Kamera">✕</button>
-      </div>
+      // Validasi asal pesan dari rantai iframe aplikasi GAS maupun domain resmi Google
+      function isFromAppIframe(sourceWin) {
+        if (!sourceWin || !iframeEl || !iframeEl.contentWindow) return false;
+        var cur = sourceWin;
+        try {
+          for (var depth = 0; depth < 6; depth++) {
+            if (cur === iframeEl.contentWindow) return true;
+            if (!cur.parent || cur.parent === cur || cur.parent === window) break;
+            cur = cur.parent;
+          }
+        } catch (err) {
+          return false;
+        }
+        return false;
+      }
 
-      <div class="petir-cam-stage">
-        <video id="petirCamVideo" class="petir-cam-video" autoplay playsinline webkit-playsinline muted></video>
-        <div id="petirCamHud" class="petir-cam-hud">
-          <div class="petir-cam-scanline"></div>
-        </div>
-        <div id="petirCamStatusPill" class="petir-cam-pill">Menyiapkan kamera depan...</div>
+      function isAllowedGasOrigin(origin) {
+        if (!origin || origin === "null") return false;
+        try {
+          var parsed = new URL(origin);
+          if (parsed.protocol !== "https:") return false;
+          var host = (parsed.hostname || "").toLowerCase();
+          return (
+            host === "script.google.com" ||
+            host === "script.googleusercontent.com" ||
+            host.indexOf(".googleusercontent.com", Math.max(0, host.length - 22)) !== -1 ||
+            host.indexOf(".usercontent.goog", Math.max(0, host.length - 17)) !== -1
+          );
+        } catch (err) {
+          return false;
+        }
+      }
 
-        <div id="petirCamErrorBox" class="petir-cam-error-box" role="alert">
-          <div style="font-size: 36px; line-height: 1;">📷</div>
-          <div class="petir-cam-error-title">Kamera Belum Dapat Dibuka</div>
-          <p id="petirCamErrorDesc" class="petir-cam-error-desc">Pastikan izin Kamera sudah diaktifkan untuk situs ini di pengaturan browser.</p>
-          <button type="button" id="petirCamRetryBtn" class="petir-cam-retry-btn">Coba Lagi</button>
-        </div>
-      </div>
-
-      <canvas id="petirCamCanvas" style="display: none;"></canvas>
-
-      <div class="petir-cam-actions">
-        <button type="button" id="petirCamCaptureBtn" class="petir-cam-btn-capture" disabled>Ambil Foto Selfie</button>
-        <button type="button" id="petirCamCancelBtn" class="petir-cam-btn-cancel">Batal</button>
-      </div>
-
-      <div class="petir-cam-fallback-link">
-        <button type="button" id="petirCamNativeFallbackBtn">Kamera live bermasalah? Gunakan Kamera Bawaan HP</button>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    (function () {
-      if (typeof google !== "undefined") {
-        // Mode kompatibilitas lingkungan Google Apps Script / Canvas
+      function isAllowedBridgeSender(event) {
+        if (!event) return false;
+        if (isFromAppIframe(event.source)) return true;
+        if (isAllowedGasOrigin(event.origin)) return true;
+        return false;
       }
 
       /* ----------------------------------------------------------------------
@@ -912,15 +912,27 @@
 
       // Listener pesan dari Google Apps Script di dalam iframe
       window.addEventListener("message", function (event) {
-        if (!isAllowedGasOrigin(event.origin)) return;
         var data = event.data;
         if (!data || typeof data !== "object" || !data.type) return;
+        if (String(data.type).indexOf("PETIR_CAM_") !== 0) return;
+
+        var fromAllowed = isAllowedBridgeSender(event);
+        if (!fromAllowed) {
+          if (data.type === "PETIR_CAM_PING") {
+            replyToGas({
+              type: "PETIR_CAM_PONG_DENIED",
+              origin: event.origin || "empty"
+            }, event.source);
+          }
+          return;
+        }
 
         if (data.type === "PETIR_CAM_PING") {
           replyToGas({
             type: "PETIR_CAM_PONG",
             supported: true,
-            bridgeVersion: "v2"
+            bridgeVersion: "v3",
+            debugOrigin: event.origin || "empty"
           }, event.source);
           return;
         }
